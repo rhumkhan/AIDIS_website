@@ -89,12 +89,19 @@ const actions = async () =>
     (r) => r.action,
   );
 
+// PostgreSQL timestamps include microseconds. Start one millisecond past the
+// database clock so truncation to a JS Date cannot hide a just-queued row.
+async function afterQueueWrite(): Promise<Date> {
+  const { rows } = await pool.query<{ clock: Date }>("SELECT clock_timestamp() AS clock");
+  return new Date(rows[0].clock.getTime() + 1);
+}
+
 // Covers sending, retry timing and leases for the queued inquiry email.
 describe("notification worker", () => {
   // Proves one send happens, and the email holds no personal data from the visitor.
   it("sends once with only the reference, service, time and inbox link", async () => {
     const mailer = recordingMailer();
-    const summary = await processDueNotifications(pool, mailer, cfg);
+    const summary = await processDueNotifications(pool, mailer, cfg, await afterQueueWrite());
     expect(summary).toMatchObject({ claimed: 1, sent: 1 });
     const message = mailer.sent[0];
     expect(message.to).toBe(cfg.to);
@@ -118,7 +125,7 @@ describe("notification worker", () => {
   it("retries on the 1/5/30/120-minute schedule, then flags exhaustion", async () => {
     const mailer = recordingMailer(() => new MailError("transient", "provider timeout"));
     // A fake clock: each pass runs just after the previous retry time.
-    let now = new Date();
+    let now = await afterQueueWrite();
     const delays: number[] = [];
     for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
       const summary = await processDueNotifications(pool, mailer, cfg, now);
@@ -147,22 +154,28 @@ describe("notification worker", () => {
       ),
     ).toBe("ok");
     const ok = recordingMailer();
-    await processDueNotifications(pool, ok, cfg);
+    const retry = await processDueNotifications(pool, ok, cfg, await afterQueueWrite());
+    expect(retry.sent).toBe(1);
     expect(ok.sent[0].idempotencyKey).toBe(before);
     expect((await outbox()).state).toBe("sent");
   });
 
   // Proves a claimed event is locked to its worker until the lease runs out.
   it("does not hand a leased event to a second worker until the lease expires", async () => {
-    const hanging: Mailer = { send: () => new Promise(() => {}) }; // simulates a crashed worker
-    // Start the hanging worker without awaiting it; it claims the event and never finishes.
-    void processDueNotifications(pool, hanging, cfg);
-    // Give it time to claim the event.
-    await new Promise((r) => setTimeout(r, 300));
+    const now = await afterQueueWrite();
+    const claimed = Promise.withResolvers<void>();
+    const hanging: Mailer = {
+      send: () => {
+        claimed.resolve();
+        return new Promise(() => {}); // Simulate a crash after claiming.
+      },
+    };
+    const first = processDueNotifications(pool, hanging, cfg, now);
+    await Promise.race([claimed.promise, first.then(() => Promise.reject(new Error("No claim")))]);
     const other = recordingMailer();
-    expect((await processDueNotifications(pool, other, cfg)).claimed).toBe(0);
+    expect((await processDueNotifications(pool, other, cfg, now)).claimed).toBe(0);
     // Three minutes later the lease has expired, so another worker can take over.
-    const later = new Date(Date.now() + 3 * 60_000);
+    const later = new Date(now.getTime() + 3 * 60_000);
     expect((await processDueNotifications(pool, other, cfg, later)).sent).toBe(1);
     expect(other.sent).toHaveLength(1);
   });
