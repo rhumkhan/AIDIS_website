@@ -2,6 +2,7 @@
 
 Marketing site, interactive sample workflows, inquiry intake and private staff inbox for AIDIS,
 a technology studio based in Pakistan.
+[Local Docker lab, CI checks and recovery demo](docs/local-lab.md)
 
 > **Status:** Phases 1–5 complete; Phase 6 (delivery) in progress. Staff sign in with **Clerk**
 > (invitation only, two-step verification required). The mail provider (Resend) is not wired yet:

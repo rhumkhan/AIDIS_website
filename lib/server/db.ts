@@ -11,6 +11,7 @@ import "server-only";
 import { attachDatabasePool } from "@vercel/functions";
 import { Pool, type PoolClient } from "pg";
 import { withVerifiedTls } from "@/lib/db-url";
+import { logError } from "@/lib/server/log";
 
 /*
  * One pool per process; reused across dev hot reloads. In production DATABASE_URL is Neon's pooled
@@ -41,6 +42,9 @@ export function db(): Pool {
       statement_timeout: 10_000, // honoured on direct connections; Neon's pooler ignores it…
       query_timeout: 10_000, // …so the client also gives up after 10 s
     });
+    // pg removes disconnected idle clients. Handle their errors without crashing the server
+    // or printing connection details. The next query opens a fresh connection.
+    globalForPool.aidisPool.on("error", (error) => logError("db_idle_disconnect", error));
     attachDatabasePool(globalForPool.aidisPool);
   }
   return globalForPool.aidisPool;

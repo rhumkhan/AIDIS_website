@@ -99,6 +99,7 @@ const posthogHost = (process.env.NEXT_PUBLIC_POSTHOG_HOST ?? "https://us.i.posth
 const posthogAssetsHost = posthogHost.replace(/^https:\/\/([a-z]+)\.i\./, "https://$1-assets.i.");
 
 const nextConfig: NextConfig = {
+  ...(process.env.AIDIS_LOCAL_IMAGE === "1" ? { output: "standalone" as const } : {}),
   cacheComponents: true,
   poweredByHeader: false,
   // PostHog is reached through this origin (/ingest), so the CSP stays 'self' (lib/analytics.ts).

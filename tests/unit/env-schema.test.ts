@@ -7,6 +7,8 @@
  * Why it exists: a bad deployment config should fail clearly at start-up,
  * naming the wrong variable but never printing secret values into logs.
  */
+import { readFileSync } from "node:fs";
+import { parseEnv } from "node:util";
 import { describe, expect, it } from "vitest";
 import { parseServerEnv } from "@/lib/env-schema";
 
@@ -74,4 +76,12 @@ describe("parseServerEnv", () => {
     expect(message).toContain("sk_live_");
     expect(message).not.toContain(secret);
   });
+});
+
+it("accepts an unmodified copy of the local environment template", () => {
+  const template = parseEnv(readFileSync(".env.example", "utf8"));
+  const env = parseServerEnv(template);
+  expect(env.APP_ENV).toBe("development");
+  expect(env.DEV_LOGIN_ENABLED).toBe(false);
+  expect(env.CLERK_SECRET_KEY).toBeUndefined();
 });
